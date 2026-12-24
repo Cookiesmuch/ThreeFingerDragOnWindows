@@ -1,7 +1,9 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using Windows.ApplicationModel.Core;
 using Microsoft.UI.Dispatching;
+using Microsoft.Windows.AppLifecycle;
 using ThreeFingerDragEngine.utils;
 using ThreeFingerDragOnWindows.settings;
 using ThreeFingerDragOnWindows.touchpad;
@@ -16,6 +18,7 @@ public partial class App {
     public static App Instance;
     public static SettingsData SettingsData;
     public static SettingsWindow SettingsWindow;
+    public static SmartProfileSwitcher SmartProfileSwitcher;
 
     public HandlerWindow HandlerWindow;
 
@@ -23,16 +26,21 @@ public partial class App {
         Instance = this;
         DispatcherQueue = DispatcherQueue.GetForCurrentThread();
         SettingsData = SettingsData.load();
+        Localization.ApplyLanguage(SettingsData.Language);
 
         if(SettingsData.RunElevated && !Utils.IsAppRunningAsAdministrator()){
-            if(RestartElevated()) return;
+            if(RestartElevated(SettingsData.StartupAction)) return;
         }
         Logger.Log("Starting ThreeFingerDragOnWindows...");
         InitializeComponent();
 
         bool openOtherSettings = false;
         Logger.Log("StartupAction: " + SettingsData.StartupAction);
-        if(SettingsData.StartupAction != SettingsData.StartupActionType.NONE){
+        if(SettingsData.StartupAction == SettingsData.StartupActionType.OPEN_OTHER_SETTINGS){
+            openOtherSettings = true;
+            SettingsData.StartupAction = SettingsData.StartupActionType.NONE;
+            SettingsData.save();
+        } else if(SettingsData.StartupAction != SettingsData.StartupActionType.NONE){
             if(Utils.IsAppRunningAsAdministrator()){
                 openOtherSettings = true;
                 switch(SettingsData.StartupAction){
@@ -65,6 +73,9 @@ public partial class App {
         } else{
             HandlerWindow = new HandlerWindow(this);
         }
+
+        SmartProfileSwitcher = new SmartProfileSwitcher();
+        SmartProfileSwitcher.Start();
     }
 
 
@@ -75,11 +86,29 @@ public partial class App {
         Utils.FocusWindow(SettingsWindow);
     }
 
+    public static bool RestartApp(SettingsData.StartupActionType startupActionType = SettingsData.StartupActionType.NONE){
+        SettingsData.StartupAction = startupActionType;
+        SettingsData.save();
+
+        AppInstance.GetCurrent().UnregisterKey();
+        var result = AppInstance.Restart(string.Empty);
+        if(result == AppRestartFailureReason.RestartPending){
+            return true;
+        }
+
+        Logger.Log($"AppInstance.Restart failed: {result}");
+        AppInstance.FindOrRegisterForKey("ThreeFingerDragOnWindows-SingleInstance-" + (Utils.IsAppRunningAsAdministrator() ? "Admin" : "User"));
+        SettingsData.StartupAction = SettingsData.StartupActionType.NONE;
+        SettingsData.save();
+        return false;
+    }
+
     public void OnClosePrefsWindow(){
         SettingsWindow = null;
     }
 
     public void Quit(){
+        SmartProfileSwitcher?.Stop();
         HandlerWindow?.Close();
         SettingsWindow?.Close();
     }
